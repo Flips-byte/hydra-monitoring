@@ -9,6 +9,15 @@ require_once __DIR__ . '/services/getStatistics.php';
 
 $apiKeyUtr = getenv('APIKEYUTR'); // v3 Token (Bearer) 
 
+//Guard-Clause eingebaut: fehlende APIKEYUTR-Umgebungsvariable wird sauber abfangen
+if (!is_string($apiKeyUtr) || $apiKeyUtr === '') {
+    echo json_encode([
+        'ok' => false,
+        'error' => 'Missing APIKEYUTR environment variable'
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // Prüfen, ob ein Domain-Parameter übergeben wurde (Pflichtparameter)
 if(!isset($_GET['url']) || trim($_GET['url']) === '') {
     echo json_encode([
