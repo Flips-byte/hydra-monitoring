@@ -1,93 +1,81 @@
-# HydraMonitoring-project
+# HydraMonitoring
 
+Ein JSON-Endpunkt in PHP, der die UptimeRobot-API v3 kapselt: Man übergibt eine Domain, zurück kommt der zugehörige Monitor samt Ausfallhistorie und berechneten Uptime-Kennzahlen — in einer einzigen Antwort.
 
+Entstanden als Abschlussprojekt meiner Ausbildung zum Fachinformatiker für Anwendungsentwicklung (IHK Würzburg-Schweinfurt, Sommer 2026).
 
-## Getting started
+## Warum
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+UptimeRobot liefert Monitore und Incidents über getrennte Endpunkte, und aggregierte Uptime-Werte gar nicht. Wer wissen will, wie ein Server in den letzten 30 Tagen dastand, muss also mehrere Abfragen machen und selbst rechnen. HydraMonitoring nimmt eine Domain als Eingabe und erledigt genau das: Monitor suchen, Incidents holen, Kennzahlen berechnen, alles in einem definierten JSON-Format zurückgeben.
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## Aufruf
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/philippaxt96-group/philippaxt96-project.git
-git branch -M main
-git push -uf origin main
+GET /uptimerobot/HydraMonitoring.php?url=example.com
 ```
 
-## Integrate with your tools
+Der `url`-Parameter ist Pflicht. Protokoll und `www.` sind optional — `example.com`, `https://www.example.com` und `http://example.com/pfad` führen zum selben Ergebnis.
 
-* [Set up project integrations](https://gitlab.com/philippaxt96-group/philippaxt96-project/-/settings/integrations)
+### Beispielantwort
 
-## Collaborate with your team
+![Beispielausgabe im Browser](docs/screenshot.png)
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Existiert kein Monitor zur Domain, kommt `"exists": false` bei `"ok": true` zurück — das ist kein Fehler, sondern ein gültiges Ergebnis. Echte Fehler (fehlender Parameter, ungültige URL, Netzwerkproblem, HTTP 401/500, kaputtes JSON) liefern `"ok": false` mit Fehlertext.
 
-## Test and Deploy
+## Aufbau
 
-Use the built-in continuous integration in GitLab.
+```
+uptimerobot/
+├── HydraMonitoring.php          # Endpunkt: Eingabe prüfen, Services orchestrieren, Antwort bauen
+└── services/
+    ├── getMonitors.php          # Monitor zur Domain finden
+    ├── getIncidents.php         # Ausfallhistorie zum Monitor holen
+    └── getStatistics.php        # Uptime-Kennzahlen aus den Incidents berechnen
+```
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+Jeder Service ist eine reine Funktion mit festem Rückgabevertrag: ein Array mit `ok` als erstem Schlüssel. Der Endpunkt prüft dieses Flag und bricht ab, sobald etwas schiefgeht — die Fehlerbehandlung liegt damit an einer Stelle statt verstreut.
 
-***
+## Drei Details, die mehr Arbeit waren als gedacht
 
-# Editing this README
+**Domain-Matching.** Die Suche der UptimeRobot-API ist unscharf: Wer nach `meine-firma.de` sucht, bekommt auch `test.meine-firma.de` oder `meine-firma.de.backup` zurück. Deshalb wird die Trefferliste nachträglich gefiltert — nur Monitore, deren URL-Host nach Normalisierung exakt der gesuchten Domain entspricht, zählen. Bleiben mehrere übrig, gewinnt HTTPS vor HTTP, danach der erste Treffer. Das macht die Auswahl reproduzierbar statt zufällig.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+**Uptime ohne Stats-Endpunkt.** Einen fertigen Statistik-Endpunkt gibt es in der API nicht (der erwartete Pfad antwortet mit 404). Die Incidents sind aber die verlässlichere Quelle, weil sie die tatsächlichen Ausfälle enthalten — aus der Downtime lässt sich die Uptime eindeutig ableiten. Berechnet wird in Sekunden, weil die API Zeitstempel und Dauern liefert; erst die Ausgabe wird in Prozent und Minuten umgerechnet.
 
-## Suggestions for a good README
+**Überlappende Zeitfenster.** Ein Ausfall, der vor 32 Tagen begann und vor 29 endete, darf im 30-Tage-Fenster nicht komplett zählen — nur der Teil, der hineinragt. `calcOverlapSeconds()` schneidet jedes Incident-Intervall gegen das jeweilige Fenster, statt Dauern stumpf aufzuaddieren. Noch laufende Ausfälle (`resolvedAt` fehlt) werden bis zum aktuellen Zeitpunkt gerechnet.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+## Technische Basis
 
-## Name
-Choose a self-explaining name for your project.
+- PHP 8.0+ (`str_starts_with`, `declare(strict_types=1)`)
+- cURL-Extension
+- UptimeRobot API v3, Authentifizierung per Bearer-Token
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## Lokal starten
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+API-Key als Umgebungsvariable setzen — er gehört nicht in den Code:
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+```bash
+export APIKEYUTR="dein-uptimerobot-api-token"
+```
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+Eingebauten PHP-Server starten:
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+```bash
+php -S localhost:8000
+```
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+Abfragen:
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+```bash
+curl "http://localhost:8000/uptimerobot/HydraMonitoring.php?url=example.com"
+```
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+## Umgesetzte Prinzipien
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+- **Fail-Fast / Guard Clauses** — ungültige Eingaben und Fehlerzustände brechen sofort ab, statt sich durch verschachtelte Bedingungen zu ziehen
+- **Einheitlicher Rückgabevertrag** — jeder Service liefert dieselbe Array-Struktur, der Aufrufer muss nur ein Flag prüfen
+- **Defensive Datenverarbeitung** — fehlende Felder, unparsbare Datumsangaben und inkonsistente Zeitstempel führen zum Überspringen des Datensatzes, nicht zum Absturz
+- **Trennung von Zuständigkeiten** — Eingabeverarbeitung, API-Zugriff und Berechnung liegen in getrennten Dateien
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+## Lizenz
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+MIT — siehe [LICENSE](LICENSE)
