@@ -70,9 +70,9 @@ if (count($extractMonitors) === 0) {
     ];
 }
 
-// 1) Trefferliste auf echte Domain-Matches reduzieren
-//    Hintergrund: UptimeRobot "search" ist nicht exakt genau -> kann falsche Monitore liefern
-//    Es werden nur Monitore akzeptiert, deren URL-Host exakt der gesuchten Domain entsprechen
+// Trefferliste auf echte Domain-Matches reduzieren
+// Hintergrund: UptimeRobot "search" ist nicht exakt genau -> kann falsche Monitore(sub-domains etc...)liefern
+// Es werden nur Monitore akzeptiert, deren URL-Host exakt der gesuchten Domain entsprechen
 
 $matchingMonitors = [];
 
@@ -101,20 +101,19 @@ if (count($matchingMonitors) === 0) {
     ];
 }
 
-// 2)  Aus den passenden Monitoren den "besten" auswaehlen
-//     Regel: HTTPS bevorzugen, sonst HTTP, sonst erster Treffer.
-//     Vorteil: stabile Auswahl, wenn mehrere Monitore pro Domain existieren.
+//  Aus den passenden Monitoren den "besten" auswaehlen
+//  Regel: HTTPS bevorzugen, sonst HTTP, sonst erster Treffer.
 
 $selectedMonitor = null;
 
-// 2.1 HTTPS bevorzugen
+// HTTPS bevorzugen
 foreach ($matchingMonitors as $monitor) {
     if (isset($monitor['url']) && str_starts_with($monitor['url'], 'https://')) {
         $selectedMonitor = $monitor;
         break;
     }
 }
-// 2.2 HTTP fallback
+// HTTP fallback
 if ($selectedMonitor === null) {
     foreach ($matchingMonitors as $monitor) {
         if (isset($monitor['url']) && str_starts_with($monitor['url'], 'http://')) {
@@ -123,14 +122,14 @@ if ($selectedMonitor === null) {
         }
     }
 }
-// 2.3 Letzter fallback
+// Letzter fallback
 if ($selectedMonitor === null) {
     $selectedMonitor = $matchingMonitors[0];
 }
 
 $monitor = $selectedMonitor;
 
-// Nur benötigte Monitor-Daten übernehmen (id, friendlyName, status) & fehlende Werte sicher mit null abfangen
+// Nur benoetigte Monitor-Daten uebernehmen (id, friendlyName, status) & fehlende Werte sicher mit null abfangen
 
 $monitorData = [
     'id'            => $monitor['id'] ?? null,
@@ -149,7 +148,7 @@ $statisticsData = [
     'infrastructure'        => $monitor['regionalData']['INFRASTRUCTURE'] ?? null,
 ];
 
-// Erfolgreiches Ergebnis an HydraMonitoring zurueckgeben
+// Erfolgreiche Ausgabe hydra-monitoring
 return [
     'ok'            => true,
     'domain'        => $domain,
