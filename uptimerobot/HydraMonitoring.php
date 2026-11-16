@@ -77,6 +77,12 @@ if (!($monitorResult['exists'] ?? false)) {
 // Primärschlüssel (monitor_id) aus getMonitors nehmen, typisieren (int) und für den Incidents-Endpoint verwenden
 $monitor_id = (int) ($monitorResult['monitor']['id'] ?? 0);
 $incidentResult = fetchIncidentData($monitor_id, $apiKeyUtr);
+
+if (!($incidentResult['ok'] ?? false)) {
+    echo json_encode($incidentResult, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 $statisticsResult = buildStatisticsData($incidentResult['incidents'] ?? []);
 
 
