@@ -7,9 +7,9 @@ require_once __DIR__ . '/services/getMonitors.php';
 require_once __DIR__ . '/services/getIncidents.php';
 require_once __DIR__ . '/services/getStatistics.php';
 
-$apiKeyUtr = getenv('APIKEYUTR'); // v3 Token (Bearer) 
+$apiKeyUtr = getenv('APIKEYUTR'); // v3 token (Bearer) 
 
-//Guard-Clause eingebaut: fehlende APIKEYUTR-Umgebungsvariable wird sauber abfangen
+// Without the key we can't call the API at all, so stop right here
 if (!is_string($apiKeyUtr) || $apiKeyUtr === '') {
     echo json_encode([
         'ok' => false,
@@ -18,7 +18,6 @@ if (!is_string($apiKeyUtr) || $apiKeyUtr === '') {
     exit;
 }
 
-// Prüfen, ob ein Domain-Parameter übergeben wurde (Pflichtparameter)
 if(!isset($_GET['url']) || trim($_GET['url']) === '') {
     echo json_encode([
         'ok' => false,
@@ -27,16 +26,14 @@ if(!isset($_GET['url']) || trim($_GET['url']) === '') {
     exit;
 }
 
-//Eingehende Domain-URL vorbereiten (Rohinput bereinigen)
 $inputDomainUrl = trim($_GET['url']);
 
-//Falls kein Protokoll vorhanden ist, wird standartmäßig (HTTP/HTTPS) ergaenzt
+// parse_url only gives us a host when there's a scheme, so add one if it's missing
 if(!str_starts_with($inputDomainUrl, 'https://') && !str_starts_with($inputDomainUrl, 'http://')) {
     $inputDomainUrl = 'https://' . $inputDomainUrl;
 }
 
 
-//URL in Bestandteile zerlegen (Host, Pfad, Query, etc.)
 $parsedDomainUrl = parse_url($inputDomainUrl);
 
 if (!is_array($parsedDomainUrl) || empty($parsedDomainUrl['host'])) {
@@ -44,25 +41,24 @@ if (!is_array($parsedDomainUrl) || empty($parsedDomainUrl['host'])) {
     exit;
 }
 
-//Host normalisieren (lower Case, führendes "www." entfernen)
+// Normalize the host: lowercase, no leading "www."
+// getMonitors.php normalizes the monitor URLs the same way, otherwise the comparison there wouldn't match
 $domain = strtolower($parsedDomainUrl['host'] ?? '');
 $domain = preg_replace('/^www\./', '', $domain);
 
-//Validierung: Prüft ob gültige Domain extrahiert werden konnte
 if($domain === '') {
     echo json_encode(['ok' => false, 'error' => 'Invalid Domain']);
     exit;
 } 
-// Service Call an getMonitors
 $monitorResult = fetchMonitorData($domain, $apiKeyUtr);
 
-//Servicefehler cURL (keine Verbindung) / JSON / HTTP(401,500)
+// Something went wrong in the service (no connection, bad JSON, HTTP 401/500) -> hand its error back unchanged
 if (!($monitorResult['ok'] ?? false)) {
     echo json_encode($monitorResult, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-// API-Call war erflogreich, aber kein Monitor für Domain gefunden
+// The call worked, there's just no monitor for this domain. That's not an error
 if (!($monitorResult['exists'] ?? false)) {
     echo json_encode([
         'ok'     => true,
@@ -74,7 +70,7 @@ if (!($monitorResult['exists'] ?? false)) {
     exit;
 }
 
-// Primärschlüssel (monitor_id) aus getMonitors nehmen, typisieren (int) und für den Incidents-Endpoint verwenden
+// The incidents endpoint needs the monitor id as an int
 $monitor_id = (int) ($monitorResult['monitor']['id'] ?? 0);
 $incidentResult = fetchIncidentData($monitor_id, $apiKeyUtr);
 
@@ -86,7 +82,7 @@ if (!($incidentResult['ok'] ?? false)) {
 $statisticsResult = buildStatisticsData($incidentResult['incidents'] ?? []);
 
 
-// Letzter Ausfall (Incidents sind bereits neu->alt sortiert, daher erster Eintrag)
+// Latest outage: the API hands back incidents newest first, so the first one is the one we want
 $last_incident = null;
 
 
@@ -103,7 +99,7 @@ if (is_array($firstIncident)) {
     ];
 }
 
-// Erfolgreiche Rückgabe (Monitor exestiert)
+// Monitor exists, send back everything
 echo json_encode([
     'ok'                    => true,
     'domain'                => $domain,

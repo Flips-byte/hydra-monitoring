@@ -2,35 +2,31 @@
 
 declare(strict_types=1);
 /**
- * Rechenservice/datei: erzeugt Uptime/Downtime-Kennzahlen aus Incidents
+ * Builds the uptime/downtime numbers out of the incidents.
  *
- * Warum?
- * - Kein konkreter "stats"-Endpoint (404 gesehen)
- * - Incidents sind die sichere Quelle für tatsächliche Ausfälle
- * - Aus Downtime lässt sich Uptime eindeutig berechnen 
+ * Why?
+ * - There is no real "stats" endpoint (the path we expected answers 404)
+ * - Incidents are the reliable source for actual outages
+ * - And uptime follows directly from downtime
  */
 function buildStatisticsData(array $incidents): array{
 
-// Block 1: Zeitfenster definieren (Sekundenbasis für präzise Berechnung)
-// Warum? Wir rechnen intern in Sekunden, weil Incidents Timestamp + Duration zeitbasiert sind.
+// The windows, in seconds. We do the math in seconds because incidents come as timestamp + duration.
 $window24h = 24 * 60 * 60;
 $window7d  = 7  * 24 * 60 * 60;
 $window30d = 30 * 24 * 60 * 60;
 
-// Block 2: "Jetzt" als Referenzzeit (Ende der Berechnungsfenster)
-// Warum? Wir wollen "letzte 24h/7d/30d" relativ zum aktuellen Zeitpunkt berechnen.
+// "Now" is the end of every window, because we want the last 24h/7d/30d relative to this moment.
 $now = time();
 
-// Block 3: Akkumulatoren (Downtime-Summen) & Zähler (Ausfallanzahl)
-// Warum? Wir summieren Downtime je Fenster und zählen Ausfälle für Reporting-Anforderungen.
+// Downtime sums per window, plus a separate outage count the reporting asks for.
 $downtime24h = 0;
 $downtime7d  = 0;
 $downtime30d = 0;
 
 $outages7d   = 0;
 $outages30d  = 0;
-// Block 4: Incidents iterieren und nur Downtime-Events verarbeiten
-// Warum? Nicht jeder Incident muss zwingend "Downtime" sein -> Filter schützt Statistik.
+// Not every incident is a "Downtime" one, so filter the rest out before they skew the numbers.
 
 foreach ($incidents as $incident) {
     $type = $incident['type'] ?? null;
@@ -38,35 +34,34 @@ foreach ($incidents as $incident) {
         continue;
     }
 
-// Block 5: Start-/Endzeitpunkt robust in Unix-Timestamps umwandeln
-// Warum? ISO-8601 Strings sind für Rechenlogik ungeeignet -> Timestamp ist eindeutig.
+// ISO-8601 strings are no good for math, so turn start and end into unix timestamps.
 $startedAtRaw = $incident['startedAt'] ?? null;
     if (!is_string($startedAtRaw) || $startedAtRaw === '') {
-        continue; // ohne Startzeit keine korrekte Zeitintervall-Berechnung möglich
+        continue; // no start time, no way to work out the interval
     }
 
 $startTs = strtotime($startedAtRaw);
     if ($startTs === false) {
-        continue; // ungültiges Datum -> Datenqualität sicher abfangen
+        continue; // broken date -> skip this one instead of blowing up
     }
 
-// resolvedAt kann fehlen (z.B. laufender Ausfall) -> dann Ende = jetzt
+// resolvedAt can be missing (outage still running) -> then the end is now
 $resolvedAtRaw = $incident['resolvedAt'] ?? null;
 $endTs = (is_string($resolvedAtRaw) && $resolvedAtRaw !== '')
         ? strtotime($resolvedAtRaw)
         : $now;
 
     if ($endTs === false) {
-        $endTs = $now; // falls resolvedAt nicht parsebar ist, trotzdem stabil bleiben
+        $endTs = $now; // if resolvedAt doesn't parse, keep going with now
     }
 
-// Sicherheitscheck: falls API-Daten inkonsistent sind (Ende < Start)
+// Safety check for inconsistent API data (end before start)
     if ($endTs < $startTs) {
         continue;
     }
 
-// Block 6: Ausfälle zählen (Start innerhalb des Fensters)
-// Warum? "Anzahl Ausfälle 7d/30d" ist eine separate KPI (unabhängig von Downtime-Summe).
+// Count the outages that started inside the window.
+// "Number of outages 7d/30d" is its own KPI, separate from the downtime sum.
     if ($startTs >= ($now - $window7d)) {
         $outages7d++;
     }
@@ -74,41 +69,36 @@ $endTs = (is_string($resolvedAtRaw) && $resolvedAtRaw !== '')
         $outages30d++;
     }
 
-// Block 7: Downtime je Fenster berechnen (Overlap des Incident-Intervalls mit Zeitfenster)
-// Warum? Ein Incident kann teilweise im Fenster liegen -> Overlap liefert korrekte Sekunden.
+// Downtime per window. An incident can stick out of the window, so only the overlapping seconds count.
 $downtime24h += calcOverlapSeconds($startTs, $endTs, $now - $window24h, $now);
 $downtime7d  += calcOverlapSeconds($startTs, $endTs, $now - $window7d,  $now);
 $downtime30d += calcOverlapSeconds($startTs, $endTs, $now - $window30d, $now);
 }
 
-// Block 8: Uptime% aus Downtime ableiten (mathematisch eindeutig)
-// Warum? Anforderung verlangt Uptime % pro Zeitraum.
+// Uptime follows from downtime, and the requirements ask for a percentage per period.
 $uptime24h = calcUptimePct($window24h, $downtime24h);
 $uptime7d  = calcUptimePct($window7d,  $downtime7d);
 $uptime30d = calcUptimePct($window30d, $downtime30d);
 
-// Block 9: Downtime 30 Tage in Minuten (Anforderungsliste)
-// Warum? Ausgabeformat explizit in Minuten gefordert.
+// 30-day downtime in minutes, because that's the output format the requirements ask for.
 $downtime30dMin = (int) floor($downtime30d / 60);
 
-// Block 10: Finales Ergebnisobjekt (Hydra-Response-kompatibel)
-// Warum? Einheitliches Array-Format für main-Datei (HydraMonitoring) => einfach integrierbar.
+// One fixed array shape, so HydraMonitoring.php can just drop it into the response.
     return [
         'uptime_24h_pct'    => $uptime24h,
         'uptime_7d_pct'     => $uptime7d,
         'uptime_30d_pct'    => $uptime30d,
         'downtime_30d_min'  => $downtime30dMin,
         'outages_7d_count'  => $outages7d,
-        //erganz
         'outages_30d_count' => $outages30d,
     ];
 }
 
 /**
- * Berechnet die Überschneidung (in Sekunden) zwischen Incident-Intervall und Zeitfenster.
+ * Works out the overlap (in seconds) between an incident and a window.
  *
- * Warum ?
- * Ausfälle starten/enden nicht exakt am Fensterbeginn -> Overlap verhindert falsche Summen.
+ * Why?
+ * Outages don't start or end exactly at the window border -> without the overlap the sums would be wrong.
  */
 function calcOverlapSeconds(int $startTs, int $endTs, int $windowStartTs, int $windowEndTs): int
 {
@@ -119,10 +109,10 @@ function calcOverlapSeconds(int $startTs, int $endTs, int $windowStartTs, int $w
 }
 
 /**
- * Uptime-Prozent aus Downtime-Sekunden berechnen und auf 2 Nachkommastellen runden.
+ * Turns downtime seconds into uptime percent, rounded to 2 decimals.
  *
- * Warum ?
- * - Erwartete KPI im Reporting-Format (%).
+ * Why?
+ * - That's the KPI format the reporting expects (%).
  */
 function calcUptimePct(int $windowSeconds, int $downtimeSeconds): float{
     if ($windowSeconds <= 0) {

@@ -4,10 +4,8 @@ declare(strict_types=1);
 function fetchMonitorData(string $domain, string $apiKeyUtr):array
 {
 
-//API-URL für domain-spezifische Monitor-Abfrage aufbauen
-$url_monitor = 'https://api.uptimerobot.com/v3/monitors?search=' . urlencode($domain); //API-Key später aus .env lesen
+$url_monitor = 'https://api.uptimerobot.com/v3/monitors?search=' . urlencode($domain);
 
-//cURL-Request vorbereiten
 $getMonitorRequest = curl_init($url_monitor);
 curl_setopt_array($getMonitorRequest, [
     CURLOPT_RETURNTRANSFER => true,
@@ -17,12 +15,11 @@ curl_setopt_array($getMonitorRequest, [
         'Authorization: Bearer ' . $apiKeyUtr,
     ],
 ]);
-//API-Request ausführen und Antwortdaten erfassen
 $responseMonitorRequest = curl_exec($getMonitorRequest);
 $errorMonitors    = curl_error($getMonitorRequest);
 $httpCode = curl_getinfo($getMonitorRequest, CURLINFO_HTTP_CODE);
 
-// wenn cURL scheitert, Netzwerk, SSL, Timeout
+// cURL itself failed: network, SSL or timeout
 if ($responseMonitorRequest === false) {
     return [
         'ok'        => false,
@@ -31,7 +28,7 @@ if ($responseMonitorRequest === false) {
         'details'   => $errorMonitors 
     ];
 }
-// HTTP Fehler (z.B. 401, 500)
+// HTTP error (e.g. 401, 500)
 if ($httpCode >= 400) {
     return [
         'ok' => false,
@@ -40,10 +37,8 @@ if ($httpCode >= 400) {
         'raw_string' => $responseMonitorRequest
     ];
 }
-//JSON in Array umwandeln
 $responseMonitorData = json_decode($responseMonitorRequest, true);
 
-//Prueft, ob API-Antwort gueltiges JSON enthaelt
 if (!is_array($responseMonitorData)) {
     return [
         'ok'         => false,
@@ -53,14 +48,13 @@ if (!is_array($responseMonitorData)) {
         'json_error' => json_last_error_msg(),
     ];
 }
-//Monitore aus API-Response extrahieren 
 $extractMonitors = $responseMonitorData['data'] ?? [];
 
-// Wenn "data" kein Array ist ->  auf leer setzen
+// If "data" isn't an array, treat it as empty
 if (!is_array($extractMonitors)) {
     $extractMonitors = [];
 }
-// Kein Monitor gefunden (leere Trefferliste)
+// Nothing found at all
 if (count($extractMonitors) === 0) {
     return [
         'ok'      => true,
@@ -70,9 +64,9 @@ if (count($extractMonitors) === 0) {
     ];
 }
 
-// Trefferliste auf echte Domain-Matches reduzieren
-// Hintergrund: UptimeRobot "search" ist nicht exakt genau -> kann falsche Monitore(sub-domains etc...)liefern
-// Es werden nur Monitore akzeptiert, deren URL-Host exakt der gesuchten Domain entsprechen
+// Narrow the hits down to the real matches.
+// Why: UptimeRobot's "search" isn't exact, it also returns other monitors (sub-domains and so on).
+// So we only keep monitors whose URL host is exactly the domain we asked for.
 
 $matchingMonitors = [];
 
@@ -91,7 +85,7 @@ foreach ($extractMonitors as $monitor) {
     }
 }
 
-// Wenn kein Monitor exakt zur Domain passt -> als nicht vorhanden behandeln
+// Nothing matched exactly -> treat it as if there's no monitor
 if (count($matchingMonitors) === 0) {
     return [
         'ok'      => true,
@@ -101,19 +95,19 @@ if (count($matchingMonitors) === 0) {
     ];
 }
 
-//  Aus den passenden Monitoren den "besten" auswaehlen
-//  Regel: HTTPS bevorzugen, sonst HTTP, sonst erster Treffer.
+// Pick the "best" one out of the matches.
+// Rule: prefer HTTPS, then HTTP, then just the first hit.
 
 $selectedMonitor = null;
 
-// HTTPS bevorzugen
+// prefer HTTPS
 foreach ($matchingMonitors as $monitor) {
     if (isset($monitor['url']) && str_starts_with($monitor['url'], 'https://')) {
         $selectedMonitor = $monitor;
         break;
     }
 }
-// HTTP fallback
+// fall back to HTTP
 if ($selectedMonitor === null) {
     foreach ($matchingMonitors as $monitor) {
         if (isset($monitor['url']) && str_starts_with($monitor['url'], 'http://')) {
@@ -122,14 +116,14 @@ if ($selectedMonitor === null) {
         }
     }
 }
-// Letzter fallback
+// last fallback
 if ($selectedMonitor === null) {
     $selectedMonitor = $matchingMonitors[0];
 }
 
 $monitor = $selectedMonitor;
 
-// Nur benoetigte Monitor-Daten uebernehmen (id, friendlyName, status) & fehlende Werte sicher mit null abfangen
+// Only take the fields we actually need, missing ones become null
 
 $monitorData = [
     'id'            => $monitor['id'] ?? null,
@@ -137,7 +131,7 @@ $monitorData = [
     'status'        => $monitor['status'] ?? null,
 ];
 
-// Nur benoetigte Statistics-Daten uebernehmen
+// Same idea for the config fields
 $statisticsData = [
     'type'                  => $monitor['type'] ?? null,
     'interval'              => $monitor['interval'] ?? null,
@@ -148,7 +142,6 @@ $statisticsData = [
     'infrastructure'        => $monitor['regionalData']['INFRASTRUCTURE'] ?? null,
 ];
 
-// Erfolgreiche Ausgabe hydra-monitoring
 return [
     'ok'            => true,
     'domain'        => $domain,
